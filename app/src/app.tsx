@@ -7,14 +7,15 @@ import { BoxFormScreen } from "./screens/boxForm";
 import { HomeScreen } from "./screens/home";
 import { LabelsScreen } from "./screens/labels";
 import { ScanScreen } from "./screens/scan";
-import type { Store } from "./store";
+import type { Store, SyncState } from "./store";
 import type { AuthState, Data } from "./types";
 import { Icon } from "./ui";
+import { plural } from "./lib";
 
 interface AppContext {
   store: Store;
   data: Data;
-  /** Runs a change, reloads the data, and shows `done` (or the error) as a toast. */
+  /** Saves a change on the device (it syncs in the background), reloads the data, and shows `done` (or the error) as a toast. */
   act: (change: () => Promise<void>, done?: string) => Promise<boolean>;
   toast: (message: string) => void;
 }
@@ -46,6 +47,11 @@ export function App({ store }: { store: Store }) {
   }, [store]);
 
   useEffect(() => store.onAuth(setAuth), [store]);
+  // A background sync brought in other people's changes, or finished sending ours.
+  useEffect(
+    () => store.onChange(() => store.load().then((d) => { setData(d); setLoadError(""); }, () => {})),
+    [store],
+  );
   useEffect(() => {
     if (auth === "signedIn") load();
     if (auth === "signedOut") setData(null);
@@ -101,6 +107,7 @@ export function App({ store }: { store: Store }) {
         </a>
         {signedIn && <button class="textbtn" onClick={() => store.signOut()}>Sign out</button>}
       </header>
+      {signedIn && <SyncBar store={store} />}
       <main class={signedIn ? "with-tabs" : ""}>{screen}</main>
       {signedIn && (
         <nav class="tabs noprint" aria-label="Main">
@@ -111,5 +118,42 @@ export function App({ store }: { store: Store }) {
       )}
       <div class={"toast noprint" + (toastText ? " show" : "")} role="status" aria-live="polite">{toastText}</div>
     </Ctx.Provider>
+  );
+}
+
+function SyncBar({ store }: { store: Store }) {
+  const [sync, setSync] = useState<SyncState | null>(null);
+  useEffect(() => store.onSync(setSync), [store]);
+  if (!sync) return null;
+
+  if (sync.problems.length) {
+    return (
+      <div class="syncbar syncbar-problem noprint" role="alert">
+        <div>
+          <strong>Some changes couldn't be saved</strong>
+          <ul>{sync.problems.map((p, i) => <li key={i}>{p}</li>)}</ul>
+        </div>
+        <button class="textbtn" onClick={() => store.dismissProblems()}>OK</button>
+      </div>
+    );
+  }
+  const changes = plural(sync.pending, "change");
+  let text = "";
+  let retry = false;
+  if (!sync.online) {
+    text = sync.pending
+      ? `Offline. ${changes} saved on this device will sync when you're back online.`
+      : "Offline. Showing the copy saved on this device.";
+    retry = true;
+  } else if (sync.pending) {
+    text = sync.syncing ? `Syncing ${changes}…` : `${changes} waiting to sync.`;
+    retry = !sync.syncing;
+  }
+  if (!text) return null;
+  return (
+    <div class={"syncbar noprint" + (sync.online ? "" : " syncbar-offline")} role="status">
+      <span>{text}</span>
+      {retry && !sync.syncing && <button class="textbtn" onClick={() => store.syncNow()}>Try now</button>}
+    </div>
   );
 }

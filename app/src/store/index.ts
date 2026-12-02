@@ -1,11 +1,14 @@
+import type { Backend } from "./backend";
+import { createOfflineStore } from "./offlineStore";
 import type { Store } from "./store";
-import { createSupabaseStore } from "./supabaseStore";
+import { createSupabaseBackend } from "./supabaseStore";
 
-export type { Store } from "./store";
+export type { Store, SyncState } from "./store";
 
 export async function createStore(): Promise<Store> {
-  if (import.meta.env.MODE === "demo") {
-    return (await import("./memoryStore")).createMemoryStore();
-  }
-  return createSupabaseStore();
+  const backend: Backend =
+    import.meta.env.MODE === "demo"
+      ? (await import("./memoryStore")).createMemoryBackend()
+      : createSupabaseBackend();
+  return createOfflineStore(backend);
 }

@@ -1,12 +1,14 @@
 // In-memory stand-in for Supabase, used only by `npm run dev` and the demo build
-// so the screens can be tried and tested without touching real data.
+// so the screens can be tried and tested without touching real data. It refuses
+// to answer while the browser is offline, like the real server, so offline mode
+// can be tried too (DevTools > Network > Offline).
 import type { AuthState, Box, Data, Item, Photo } from "../types";
-import type { Store } from "./store";
+import { type Backend, BackendError } from "./backend";
 
 let n = 0;
 const id = () => `demo-${++n}`;
 
-export function createMemoryStore(): Store {
+export function createMemoryBackend(): Backend {
   const boxes: Box[] = [
     { id: id(), code: "B-01", name: "Christmas decorations", location: "Garage, shelf 2", notes: "Fragile. Keep on top." },
     { id: id(), code: "B-02", name: "Camping gear", location: "Garage, shelf 2", notes: null },
@@ -41,6 +43,10 @@ export function createMemoryStore(): Store {
     listeners.forEach((l) => l(s));
   };
   const byCode = (a: Box, b: Box) => a.code.localeCompare(b.code);
+  const reach = async () => {
+    await new Promise((r) => setTimeout(r, 150));
+    if (!navigator.onLine) throw new BackendError("Failed to fetch", true);
+  };
 
   return {
     linkError: null,
@@ -50,6 +56,7 @@ export function createMemoryStore(): Store {
       return () => void listeners.delete(l);
     },
     async signIn(_email, password) {
+      await reach();
       if (password === "wrong") throw new Error("Invalid login credentials");
       emit("signedIn");
     },
@@ -61,41 +68,57 @@ export function createMemoryStore(): Store {
       emit("signedIn");
     },
     async load(): Promise<Data> {
-      return {
+      await reach();
+      return structuredClone({
         boxes: [...boxes].sort(byCode),
         items: [...items].sort((a, b) => a.name.localeCompare(b.name)),
         photos: [...photos],
-      };
+      });
     },
-    async createBox(code, input) {
-      boxes.push({ id: id(), code, ...input });
+    async insertBox(box) {
+      await reach();
+      if (boxes.some((b) => b.id === box.id)) return;
+      if (boxes.some((b) => b.code === box.code)) throw new BackendError("another box already uses that code", false);
+      boxes.push({ ...box });
     },
     async updateBox(boxId, input) {
-      Object.assign(boxes.find((b) => b.id === boxId)!, input);
+      await reach();
+      const box = boxes.find((b) => b.id === boxId);
+      if (box) Object.assign(box, input);
     },
-    async deleteBox(box) {
-      boxes.splice(boxes.findIndex((b) => b.id === box.id), 1);
-      items = items.filter((i) => i.box_id !== box.id);
-      photos = photos.filter((p) => p.box_id !== box.id);
+    async deleteBox(boxId) {
+      await reach();
+      const at = boxes.findIndex((b) => b.id === boxId);
+      if (at >= 0) boxes.splice(at, 1);
+      items = items.filter((i) => i.box_id !== boxId);
+      photos = photos.filter((p) => p.box_id !== boxId);
     },
-    async addItem(boxId, name, quantity) {
-      items.push({ id: id(), box_id: boxId, name, quantity, notes: null });
+    async insertItem(item) {
+      await reach();
+      if (items.some((i) => i.id === item.id)) return;
+      if (!boxes.some((b) => b.id === item.box_id)) throw new BackendError("the box it belongs to was deleted", false);
+      items.push({ ...item });
     },
     async updateItem(itemId, patch) {
-      Object.assign(items.find((i) => i.id === itemId)!, patch);
+      await reach();
+      const item = items.find((i) => i.id === itemId);
+      if (item) Object.assign(item, patch);
     },
     async deleteItem(itemId) {
+      await reach();
       items = items.filter((i) => i.id !== itemId);
     },
-    async addPhoto(boxId, image) {
-      const path = `${boxId}/${id()}.jpg`;
-      blobs[path] = URL.createObjectURL(image);
-      photos.push({ id: id(), box_id: boxId, path });
+    async insertPhoto(photo, image) {
+      await reach();
+      blobs[photo.path] = URL.createObjectURL(image);
+      if (!photos.some((p) => p.id === photo.id)) photos.push({ ...photo });
     },
     async deletePhoto(photo) {
+      await reach();
       photos = photos.filter((p) => p.id !== photo.id);
     },
     async photoUrls(paths) {
+      await reach();
       return Object.fromEntries(paths.filter((p) => blobs[p]).map((p) => [p, blobs[p]]));
     },
   };

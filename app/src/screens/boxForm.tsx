@@ -25,7 +25,7 @@ export function BoxFormScreen({ editCode, presetCode }: { editCode?: string; pre
       return;
     }
     const saved = await act(
-      () => (box ? store.updateBox(box.id, input) : store.createBox(finalCode, input)),
+      () => (box ? store.updateBox(box.id, input) : store.createBox(finalCode, input, !!presetCode && finalCode === presetCode.toUpperCase())),
       box ? "Saved" : `${finalCode} created`,
     );
     if (saved) go(boxPath(finalCode));

@@ -6,7 +6,8 @@
     "dev": "vite --mode demo",
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && vite build && rm -rf ../assets && cp -r dist/. ../",
-    "build:demo": "vite build --mode demo --outDir demo-dist"
+    "build:demo": "vite build --mode demo --outDir demo-dist",
+    "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.0",
@@ -18,6 +19,7 @@
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   }

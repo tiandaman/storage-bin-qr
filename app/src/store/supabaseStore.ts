@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { PHOTO_BUCKET, SUPABASE_KEY, SUPABASE_URL } from "../config";
 import type { AuthState, Data } from "../types";
-import { type Backend, BackendError } from "./backend";
+import { type Backend, BackendError, type Row, type Tombstone } from "./backend";
 
 interface ApiError {
   message: string;
@@ -14,15 +14,19 @@ interface ApiError {
 /** Status codes worth retrying later: no connection, timeouts, rate limits, server trouble, expired token. */
 const retryStatus = (s: number) => s === 0 || s === 401 || s === 408 || s === 429 || s >= 500;
 
+const SETUP_MESSAGE =
+  "The database needs an update: run supabase/migrations/003_sync_conflicts.sql in the Supabase SQL editor.";
+
 function fail(error: ApiError, status: number): never {
+  // Missing column or table: the database hasn't had the sync update yet. Keep the changes queued.
+  if (["42703", "42P01", "PGRST204", "PGRST205"].includes(error.code ?? "")) throw new BackendError(SETUP_MESSAGE, true, true);
   const storageStatus = error.status ?? parseInt(error.statusCode ?? "", 10);
   const retryable =
     !navigator.onLine ||
     error.name === "StorageUnknownError" ||
     retryStatus(Number.isFinite(storageStatus) ? storageStatus : status);
   let message = error.message;
-  if (error.code === "23505" && /code/.test(message)) message = "another box already uses that code";
-  else if (error.code === "23503") message = "the box it belongs to was deleted";
+  if (error.code === "23503") message = "the box no longer exists";
   throw new BackendError(message, retryable);
 }
 
@@ -109,39 +113,50 @@ export function createSupabaseBackend(): Backend {
       return { boxes: ok(boxes) ?? [], items: ok(items) ?? [], photos: ok(pics) ?? [] };
     },
 
-    // Inserts ignore a row that's already there, so resending after a dropped reply is safe.
-    async insertBox(box) {
-      ok(await sb.from("boxes").upsert(box, { onConflict: "id", ignoreDuplicates: true }));
+    async get(table, id) {
+      return (ok(await sb.from(table).select("*").eq("id", id).maybeSingle()) as Row | null) ?? null;
     },
-    async updateBox(id, input) {
-      ok(await sb.from("boxes").update(input).eq("id", id));
+    async find(table, match) {
+      return (ok(await sb.from(table).select("*").match(match)) as Row[] | null) ?? [];
     },
-    async deleteBox(id, paths) {
-      await removeFiles(paths);
-      ok(await sb.from("boxes").delete().eq("id", id));
+    async allCodes() {
+      return (ok(await sb.from("boxes").select("code")) ?? []).map((r: { code: string }) => r.code);
+    },
+    async insert(table, row) {
+      const res = await sb.from(table).insert(row);
+      if (!res.error) return "ok";
+      if (res.error.code === "23505") return /pkey/.test(res.error.message) ? "duplicate-id" : "duplicate-code";
+      if (res.error.code === "23503") return "missing-box";
+      fail(res.error, res.status);
+    },
+    async update(table, id, rev, values) {
+      const rows = ok(await sb.from(table).update({ ...values, rev: rev + 1 }).eq("id", id).eq("rev", rev).select("id"));
+      return (rows ?? []).length > 0;
+    },
+    async remove(table, id, rev) {
+      let query = sb.from(table).delete().eq("id", id);
+      if (rev !== undefined) query = query.eq("rev", rev);
+      const res = await query.select("id");
+      if (res.error?.code === "23503") return "not-empty";
+      return (ok(res) ?? []).length ? "ok" : "missed";
+    },
+    async putTombstone(t) {
+      ok(await sb.from("tombstones").upsert(t));
+    },
+    async getTombstone(id) {
+      return (ok(await sb.from("tombstones").select("*").eq("id", id).maybeSingle()) as Tombstone | null) ?? null;
+    },
+    async dropTombstone(id) {
+      ok(await sb.from("tombstones").delete().eq("id", id));
     },
 
-    async insertItem(item) {
-      ok(await sb.from("items").upsert(item, { onConflict: "id", ignoreDuplicates: true }));
-    },
-    async updateItem(id, patch) {
-      ok(await sb.from("items").update(patch).eq("id", id));
-    },
-    async deleteItem(id) {
-      ok(await sb.from("items").delete().eq("id", id));
-    },
-
-    async insertPhoto(photo, image) {
-      const { error } = await photos().upload(photo.path, image, { contentType: "image/jpeg" });
+    async uploadPhoto(path, image) {
+      const { error } = await photos().upload(path, image, { contentType: "image/jpeg" });
       // 409: the file got there on an earlier try.
       const already = error && /409|exists|duplicate/i.test(`${(error as ApiError).statusCode} ${error.message}`);
       if (error && !already) fail(error as ApiError, 0);
-      ok(await sb.from("photos").upsert(photo, { onConflict: "id", ignoreDuplicates: true }));
     },
-    async deletePhoto(photo) {
-      await removeFiles([photo.path]);
-      ok(await sb.from("photos").delete().eq("id", photo.id));
-    },
+    removeFiles,
     async photoUrls(paths) {
       if (!paths.length) return {};
       const signed = ok(await photos().createSignedUrls(paths, 3600)) ?? [];

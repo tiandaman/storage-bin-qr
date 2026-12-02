@@ -126,14 +126,21 @@ function SyncBar({ store }: { store: Store }) {
   useEffect(() => store.onSync(setSync), [store]);
   if (!sync) return null;
 
-  if (sync.problems.length) {
+  if (sync.notices.length) {
     return (
-      <div class="syncbar syncbar-problem noprint" role="alert">
+      <div class="syncbar syncbar-notice noprint" role="alert">
         <div>
-          <strong>Some changes couldn't be saved</strong>
-          <ul>{sync.problems.map((p, i) => <li key={i}>{p}</li>)}</ul>
+          <strong>Synced with changes from another device</strong>
+          <ul>{sync.notices.map((p, i) => <li key={i}>{p}</li>)}</ul>
         </div>
-        <button class="textbtn" onClick={() => store.dismissProblems()}>OK</button>
+        <button class="textbtn" onClick={() => store.dismissNotices()}>OK</button>
+      </div>
+    );
+  }
+  if (sync.blocked) {
+    return (
+      <div class="syncbar syncbar-notice noprint" role="alert">
+        <span>{plural(sync.pending, "change")} can't sync yet. {sync.blocked}</span>
       </div>
     );
   }

@@ -43,8 +43,9 @@ export const boxUrl = (code: string) => appUrl() + "#" + boxPath(code);
 /* ---------- small helpers ---------- */
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
-export function nextCode(boxes: Box[]): string {
-  const numbers = boxes.map((b) => parseInt(/\d+/.exec(b.code)?.[0] ?? "0", 10) || 0);
+/** The next unused code, e.g. "B-07". Takes boxes or bare codes. */
+export function nextCode(boxes: (Box | string)[]): string {
+  const numbers = boxes.map((b) => parseInt(/\d+/.exec(typeof b === "string" ? b : b.code)?.[0] ?? "0", 10) || 0);
   return "B-" + String(Math.max(0, ...numbers) + 1).padStart(2, "0");
 }
 

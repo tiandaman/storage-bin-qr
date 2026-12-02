@@ -5,23 +5,14 @@
 // - The outbox is sent, oldest first, whenever the server can be reached: right after
 //   a change, when the phone comes back online, when the app is reopened, and on a
 //   retry timer. Then a fresh copy is downloaded.
-// - If two people change the same thing, the last change to reach the server wins.
+// - Clashes with changes from other devices are settled by the rules in ./resolve.ts.
 
-import type { AuthState, Box, BoxInput, Data, Item, ItemPatch, Photo } from "../types";
-import { type Backend, isRetryable, OFFLINE_MESSAGE } from "./backend";
+import type { AuthState, Data } from "../types";
+import { type Backend, BackendError, isRetryable, OFFLINE_MESSAGE } from "./backend";
 import { openLocalDb } from "./idb";
+import { apply, diff, type Op, remapOp } from "./ops";
+import { send } from "./resolve";
 import type { Store, SyncState } from "./store";
-
-type Op = { seq?: number } & (
-  | { kind: "createBox"; box: Box }
-  | { kind: "updateBox"; id: string; input: BoxInput }
-  | { kind: "deleteBox"; id: string; code: string; paths: string[] }
-  | { kind: "addItem"; item: Item }
-  | { kind: "updateItem"; id: string; patch: ItemPatch }
-  | { kind: "deleteItem"; id: string }
-  | { kind: "addPhoto"; photo: Photo }
-  | { kind: "deletePhoto"; photo: Photo }
-);
 
 const SNAPSHOT = "snapshot";
 
@@ -32,32 +23,6 @@ export function newId(): string {
   b[8] = (b[8] & 0x3f) | 0x80;
   const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
-
-/** Applies one queued change to a copy of the data. Pure. */
-function apply(d: Data, op: Op): Data {
-  switch (op.kind) {
-    case "createBox":
-      return { ...d, boxes: [...d.boxes.filter((b) => b.id !== op.box.id), op.box] };
-    case "updateBox":
-      return { ...d, boxes: d.boxes.map((b) => (b.id === op.id ? { ...b, ...op.input } : b)) };
-    case "deleteBox":
-      return {
-        boxes: d.boxes.filter((b) => b.id !== op.id),
-        items: d.items.filter((i) => i.box_id !== op.id),
-        photos: d.photos.filter((p) => p.box_id !== op.id),
-      };
-    case "addItem":
-      return { ...d, items: [...d.items.filter((i) => i.id !== op.item.id), op.item] };
-    case "updateItem":
-      return { ...d, items: d.items.map((i) => (i.id === op.id ? { ...i, ...op.patch } : i)) };
-    case "deleteItem":
-      return { ...d, items: d.items.filter((i) => i.id !== op.id) };
-    case "addPhoto":
-      return { ...d, photos: [...d.photos.filter((p) => p.id !== op.photo.id), op.photo] };
-    case "deletePhoto":
-      return { ...d, photos: d.photos.filter((p) => p.id !== op.photo.id) };
-  }
 }
 
 function sorted(d: Data): Data {
@@ -72,62 +37,70 @@ function sorted(d: Data): Data {
 function describe(op: Op): string {
   switch (op.kind) {
     case "createBox": return `Creating box ${op.box.code}`;
-    case "updateBox": return "Editing a box";
-    case "deleteBox": return `Deleting box ${op.code}`;
+    case "updateBox": return `Editing ${op.code}`;
+    case "deleteBox": return `Deleting ${op.code}`;
     case "addItem": return `Adding "${op.item.name}"`;
-    case "updateItem": return "Editing an item";
-    case "deleteItem": return "Deleting an item";
+    case "updateItem": return `Editing "${op.name}"`;
+    case "deleteItem": return `Deleting "${op.name}"`;
     case "addPhoto": return "Adding a photo";
     case "deletePhoto": return "Removing a photo";
   }
 }
 
-export async function createOfflineStore(backend: Backend): Promise<Store> {
+export interface Options {
+  /** The clock, for tests. */
+  now?: () => number;
+}
+
+export async function createOfflineStore(backend: Backend, options: Options = {}): Promise<Store> {
+  const now = options.now ?? Date.now;
+  const at = () => new Date(now()).toISOString();
   const db = await openLocalDb();
   let snapshot = ((await db.kv.get(SNAPSHOT).catch(() => undefined)) as Data | undefined) ?? null;
   let ops = ((await db.outbox.all().catch(() => [])) as Op[]);
   let view: Data | null = null;
   let auth: AuthState = "loading";
 
-  const sync: SyncState = { online: navigator.onLine, pending: ops.length, syncing: false, problems: [] };
+  const sync: SyncState = { online: navigator.onLine, pending: ops.length, syncing: false, notices: [], blocked: null };
   const changeListeners = new Set<() => void>();
   const syncListeners = new Set<(s: SyncState) => void>();
   const objectUrls = new Map<string, string>();
 
+  // Changes already sent stay applied on top of the old copy until a fresh one arrives,
+  // so nothing blinks out of view mid-sync.
+  let sent: Op[] = [];
   const rebuild = () => {
-    view = snapshot ? sorted(ops.reduce(apply, snapshot)) : null;
+    view = snapshot ? sorted([...sent, ...ops].reduce(apply, snapshot)) : null;
   };
   rebuild();
   const emitChange = () => changeListeners.forEach((l) => l());
   const emitSync = (patch: Partial<SyncState>) => {
     Object.assign(sync, patch, { pending: ops.length });
-    const copy = { ...sync, problems: [...sync.problems] };
+    const copy = { ...sync, notices: [...sync.notices] };
     syncListeners.forEach((l) => l(copy));
   };
 
   /* ---------- sending the outbox ---------- */
 
-  async function send(op: Op) {
-    switch (op.kind) {
-      case "createBox": return backend.insertBox(op.box);
-      case "updateBox": return backend.updateBox(op.id, op.input);
-      case "deleteBox":
-        await backend.deleteBox(op.id, op.paths);
-        await Promise.all(op.paths.map((p) => db.blobs.delete(p).catch(() => {})));
-        return;
-      case "addItem": return backend.insertItem(op.item);
-      case "updateItem": return backend.updateItem(op.id, op.patch);
-      case "deleteItem": return backend.deleteItem(op.id);
-      case "addPhoto": {
-        const image = await db.blobs.get(op.photo.path);
-        if (!image) throw new Error("The photo is no longer on this device.");
-        return backend.insertPhoto(op.photo, image);
-      }
-      case "deletePhoto":
-        await backend.deletePhoto(op.photo);
-        await db.blobs.delete(op.photo.path).catch(() => {});
-        return;
-    }
+  /** Rewrites an id in every change still queued (after two boxes or items were combined). */
+  async function remapQueued(from: string, to: string) {
+    ops = await Promise.all(
+      ops.map(async (op) => {
+        const next = remapOp(op, from, to);
+        if (JSON.stringify(next) === JSON.stringify(op)) return op;
+        if (op.kind === "addPhoto" && next.kind === "addPhoto" && op.photo.path !== next.photo.path) {
+          const blob = await db.blobs.get(op.photo.path);
+          if (blob) await db.blobs.put(blob, next.photo.path);
+        }
+        await db.outbox.put(next).catch(() => {});
+        return next;
+      }),
+    );
+  }
+
+  async function cleanUpAfter(op: Op) {
+    const paths = op.kind === "deleteBox" ? op.photos.map((p) => p.path) : op.kind === "deletePhoto" ? [op.photo.path] : [];
+    await Promise.all(paths.map((p) => db.blobs.delete(p).catch(() => {})));
   }
 
   /** Removes stored photos that no box uses any more. */
@@ -154,22 +127,29 @@ export async function createOfflineStore(backend: Backend): Promise<Store> {
       while (ops.length) {
         const op = ops[0];
         try {
-          await send(op);
+          const outcome = await send(backend, op, (path) => db.blobs.get(path));
+          sync.notices.push(...outcome.notices);
+          if (outcome.remap) await remapQueued(...outcome.remap);
+          await cleanUpAfter(op);
+          sent.push(op);
+          sync.blocked = null;
         } catch (e) {
+          if (e instanceof BackendError && e.setup) sync.blocked = e.message;
           if (isRetryable(e)) {
             reachable = false;
             break;
           }
-          sync.problems.push(`${describe(op)} didn't work: ${(e as Error).message}`);
+          sync.notices.push(`${describe(op)} didn't work: ${(e as Error).message}`);
         }
         await db.outbox.delete(op.seq!).catch(() => {});
         ops = ops.slice(1);
         rebuild();
-        emitChange();
+        emitSync({});
       }
       if (reachable) {
         try {
           snapshot = await backend.load();
+          sent = [];
           await db.kv.put(snapshot, SNAPSHOT).catch(() => {});
           rebuild();
           emitChange();
@@ -209,8 +189,10 @@ export async function createOfflineStore(backend: Backend): Promise<Store> {
     return running;
   }
 
-  async function enqueue(op: Op) {
+  type NewOp = Op extends infer T ? (T extends Op ? Omit<T, "at" | "seq"> : never) : never;
+  async function enqueue(change: NewOp) {
     if (!view) throw new Error("Your boxes haven't loaded yet.");
+    const op = { ...change, at: at() } as Op;
     op.seq = (await db.outbox.put(op)) as number;
     ops = [...ops, op];
     rebuild();
@@ -247,6 +229,7 @@ export async function createOfflineStore(backend: Backend): Promise<Store> {
       // Changes not sent yet stay queued and go out after the next sign-in on this device.
       await backend.signOut();
       snapshot = null;
+      sent = [];
       rebuild();
       await db.kv.delete(SNAPSHOT).catch(() => {});
       await prunePhotos();
@@ -269,24 +252,48 @@ export async function createOfflineStore(backend: Backend): Promise<Store> {
     },
     onSync(l) {
       syncListeners.add(l);
-      l({ ...sync, problems: [...sync.problems] });
+      l({ ...sync, notices: [...sync.notices] });
       return () => void syncListeners.delete(l);
     },
-    syncNow: () => void runSync(),
-    dismissProblems() {
-      sync.problems = [];
+    syncNow: () => runSync(),
+    dismissNotices() {
+      sync.notices = [];
       emitSync({});
     },
 
-    createBox: (code, input) => enqueue({ kind: "createBox", box: { id: newId(), code, ...input } }),
-    updateBox: (id, input) => enqueue({ kind: "updateBox", id, input }),
+    createBox: (code, input, fromLabel = false) =>
+      enqueue({ kind: "createBox", box: { id: newId(), code, ...input }, fromLabel }),
+    async updateBox(id, input) {
+      const box = view?.boxes.find((b) => b.id === id);
+      if (!box) throw new Error("That box no longer exists.");
+      const { patch, base, changed } = diff(box, input);
+      if (changed) await enqueue({ kind: "updateBox", id, code: box.code, patch, base });
+    },
     deleteBox: (box, photos) =>
-      enqueue({ kind: "deleteBox", id: box.id, code: box.code, paths: photos.map((p) => p.path) }),
+      enqueue({
+        kind: "deleteBox",
+        id: box.id,
+        code: box.code,
+        items: view!.items.filter((i) => i.box_id === box.id).map((i) => i.id),
+        photos,
+      }),
 
     addItem: (boxId, name, quantity) =>
-      enqueue({ kind: "addItem", item: { id: newId(), box_id: boxId, name, quantity, notes: null } }),
-    updateItem: (id, patch) => enqueue({ kind: "updateItem", id, patch }),
-    deleteItem: (id) => enqueue({ kind: "deleteItem", id }),
+      enqueue({
+        kind: "addItem",
+        item: { id: newId(), box_id: boxId, name, quantity, notes: null },
+        siblings: view!.items.filter((i) => i.box_id === boxId).map((i) => i.id),
+      }),
+    async updateItem(id, input) {
+      const item = view?.items.find((i) => i.id === id);
+      if (!item) throw new Error("That item no longer exists.");
+      const { patch, base, changed } = diff(item, input);
+      if (changed) await enqueue({ kind: "updateItem", id, name: item.name, patch, base });
+    },
+    async deleteItem(id) {
+      const item = view?.items.find((i) => i.id === id);
+      await enqueue({ kind: "deleteItem", id, name: item?.name ?? "An item" });
+    },
 
     async addPhoto(boxId, image) {
       const id = newId();

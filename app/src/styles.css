@@ -248,5 +248,6 @@ mark { background: var(--lid); color: var(--lid-ink); border-radius: 2px; paddin
 }
 .syncbar-offline { background: var(--lid); color: var(--lid-ink); border-color: var(--lid); }
 .syncbar-offline .textbtn { color: var(--lid-ink); }
-.syncbar-problem { align-items: flex-start; color: var(--danger); }
-.syncbar-problem ul { margin: 4px 0 0; padding-left: 18px; color: var(--ink); font-weight: 400; }
+.syncbar-notice { align-items: flex-start; border-left: 4px solid var(--lid); }
+.syncbar-notice ul { margin: 4px 0 0; padding-left: 18px; font-weight: 400; }
+.syncbar-notice li + li { margin-top: 4px; }

@@ -129,7 +129,7 @@ async function currentUser(req) {
   const token = cookieToken(req);
   if (!token) return null;
   const { rows } = await db.query(
-    `select u.id, u.email from sessions s join users u on u.id = s.user_id
+    `select u.id, u.email, coalesce(u.name, split_part(u.email, '@', 1)) as name from sessions s join users u on u.id = s.user_id
      where s.token_hash = $1 and s.expires_at > now()`,
     [hashToken(token)],
   );
@@ -225,7 +225,7 @@ async function api(req, res, parts) {
   }
 
   const user = await currentUser(req);
-  if (route === "GET auth/me") return send(res, 200, { email: user?.email ?? null });
+  if (route === "GET auth/me") return send(res, 200, { email: user?.email ?? null, name: user?.name ?? null });
   if (!user) throw new HttpError(401, "Please sign in again.");
 
   if (route === "POST auth/logout") {
@@ -243,18 +243,21 @@ async function api(req, res, parts) {
   }
 
   if (route === "GET data/") {
-    const [boxes, items, photos] = await Promise.all([
-      db.query("select id, code, name, location, notes from boxes where deleted_at is null order by code"),
+    const [boxes, items, photos, history] = await Promise.all([
+      db.query("select id, code, name, location, notes, updated_by, updated_at from boxes where deleted_at is null order by code"),
       db.query(
-        `select i.id, i.box_id, i.name, i.quantity, i.notes from items i join boxes b on b.id = i.box_id
+        `select i.id, i.box_id, i.name, i.quantity, i.notes, i.checked_out_to, i.checked_out_at, i.updated_by, i.updated_at
+         from items i join boxes b on b.id = i.box_id
          where i.deleted_at is null and b.deleted_at is null order by i.name`,
       ),
       db.query(
         `select p.id, p.box_id, p.path from photos p join boxes b on b.id = p.box_id
          where p.deleted_at is null and b.deleted_at is null order by p.created_at`,
       ),
+      // Recent history travels with the data so it can be read offline.
+      db.query("select at, entity, entity_id, box_id, subject, by_name as by, text from history order by id desc limit 2000"),
     ]);
-    return send(res, 200, { boxes: boxes.rows, items: items.rows, photos: photos.rows });
+    return send(res, 200, { boxes: boxes.rows, items: items.rows, photos: photos.rows, history: history.rows, me: { name: user.name } });
   }
 
   if (route === "GET sync-log/") {
@@ -275,7 +278,7 @@ async function api(req, res, parts) {
   if (route === "POST ops/") {
     const op = await readJson(req);
     if (op.type === "photo.create") throw new HttpError(400, "Photos are sent with their image.");
-    result = await applyChange(db, op);
+    result = await applyChange(db, op, { by: user.name });
   } else if (method === "POST" && parts[0] === "photos") {
     // The image is the body; the change itself travels in the query string.
     const query = new URL(req.url, "http://localhost").searchParams;
@@ -283,7 +286,7 @@ async function api(req, res, parts) {
     if (image.length < 3 || image[0] !== 0xff || image[1] !== 0xd8 || image[2] !== 0xff) throw new HttpError(400, "That file isn't a JPEG photo.");
     const photoId = id(query.get("id")).toLowerCase();
     const op = { type: "photo.create", opId: query.get("op") ?? randomUUID(), at: Number(query.get("at")) || undefined, photo: { id: photoId, box_id: id(parts[1]) } };
-    result = await applyChange(db, op, { savePhoto: (file) => writeFile(join(PHOTOS_DIR, file), image) });
+    result = await applyChange(db, op, { by: user.name, savePhoto: (file) => writeFile(join(PHOTOS_DIR, file), image) });
   } else {
     throw new HttpError(404, "Not found.");
   }

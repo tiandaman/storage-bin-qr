@@ -74,6 +74,27 @@ create table if not exists box_aliases (
   box_id uuid not null
 );
 
+-- ---- Who changed what, and items taken out of their box ----
+alter table users add column if not exists name text;
+alter table boxes add column if not exists updated_by text;
+alter table boxes add column if not exists updated_at double precision;
+alter table items add column if not exists updated_by text;
+alter table items add column if not exists updated_at double precision;
+alter table items add column if not exists checked_out_to text;
+alter table items add column if not exists checked_out_at double precision;
+
+create table if not exists history (
+  id bigserial primary key,
+  at double precision not null,          -- when the change was made on the device, in ms
+  entity text not null,                  -- 'box' or 'item'
+  entity_id uuid not null,
+  box_id uuid,
+  subject text not null,                 -- box code or item name at the time
+  by_name text not null,
+  text text not null
+);
+create index if not exists history_entity_idx on history(entity_id);
+
 create table if not exists sync_log (
   id bigserial primary key,
   at timestamptz not null default now(),

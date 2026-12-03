@@ -1,4 +1,4 @@
-import type { AuthState, Box, BoxInput, Data, ItemPatch, Photo, SyncEntry, SyncState } from "../types";
+import type { AuthState, Box, BoxInput, Data, Item, ItemPatch, Photo, SyncEntry, SyncState } from "../types";
 
 /** Everything the screens need from the backend. Screens never talk to the server directly. */
 export interface Store {
@@ -27,16 +27,22 @@ export interface Store {
 
   load(): Promise<Data>;
 
-  createBox(code: string, input: BoxInput): Promise<void>;
+  /** Returns the new box's id. */
+  createBox(code: string, input: BoxInput): Promise<string>;
   updateBox(id: string, input: BoxInput): Promise<void>;
   deleteBox(box: Box, photos: Photo[]): Promise<void>;
+  /** Undoes a delete, with the items and photos that went with the box. */
+  restoreBox(box: Box, items: Item[], photos: Photo[]): Promise<void>;
 
-  addItem(boxId: string, name: string, quantity: number): Promise<void>;
+  /** Returns the new item's id. */
+  addItem(boxId: string, name: string, quantity: number): Promise<string>;
   updateItem(id: string, patch: ItemPatch): Promise<void>;
   deleteItem(id: string): Promise<void>;
+  restoreItem(item: Item): Promise<void>;
 
   addPhoto(boxId: string, image: Blob): Promise<void>;
   deletePhoto(photo: Photo): Promise<void>;
-  /** Short-lived viewing links for private photos, keyed by path. */
+  restorePhoto(photo: Photo): Promise<void>;
+  /** Viewing links for photos, keyed by path. */
   photoUrls(paths: string[]): Promise<Record<string, string>>;
 }

@@ -10,7 +10,11 @@ It runs privately on a Windows PC. Phones reach it through [Tailscale](https://t
 - Printable QR labels (large QR labels plus side and top labels, packed to save paper); AirPrint from iPhone through the share sheet
 - Built-in label scanner
 - Installs to the iPhone Home Screen and opens instantly from the device
-- Works offline: changes are saved on the device and sync when the PC is reachable
+- Works offline: changes are saved on the device and sync when the PC is reachable; every photo is kept on the device
+- Undo for every change, including deletes (a deleted box comes back with its contents)
+- Add several items at once from a typed or dictated list ("3 hammers", "tape x2")
+- Mark items as taken out, with who has them, and see everything that's out
+- Who changed what: each box and item shows who last changed it, with a history that's readable offline
 - Clash handling when several devices change the same things (see below)
 - Accounts with email password reset; nightly backups to OneDrive
 
@@ -52,6 +56,7 @@ After changing code, run `server\deploy.ps1` again, then restart the `StorageBin
 From `%LOCALAPPDATA%\StorageBins\runtime\server`:
 - `node user.mjs add someone@example.com` creates an account and prints a link to choose a password.
 - `node user.mjs reset someone@example.com` prints a new password link.
+- `node user.mjs name someone@example.com "Sam"` sets the name shown in history and "taken out by".
 
 To let someone else use the app, share the PC with their Tailscale account in the Tailscale admin console (Machines → the PC → Share), then create an app account for them.
 

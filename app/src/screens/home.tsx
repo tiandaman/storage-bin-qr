@@ -53,9 +53,15 @@ function AllBoxes() {
   const { data } = useApp();
   const places = useMemo(() => groupByPlace(data), [data]);
   const pieces = data.items.reduce((sum, item) => sum + item.quantity, 0);
+  const out = data.items.filter((i) => i.checked_out_to).length;
 
   return (
     <>
+      {out > 0 && (
+        <a class="note outnote" href="#/items/out">
+          {plural(out, "item is", "items are")} taken out of their boxes. See who has them
+        </a>
+      )}
       <div class="stats">
         <a href="#/"><strong>{data.boxes.length}</strong>{data.boxes.length === 1 ? "Box" : "Boxes"}</a>
         <a href="#/places"><strong>{places.filter((p) => p.name).length}</strong>{places.filter((p) => p.name).length === 1 ? "Place" : "Places"}</a>

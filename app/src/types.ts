@@ -5,6 +5,9 @@ export interface Box {
   name: string;
   location: string | null;
   notes: string | null;
+  /** Who last changed it, and when (ms). */
+  updated_by?: string | null;
+  updated_at?: number | null;
 }
 
 export interface Item {
@@ -13,19 +16,40 @@ export interface Item {
   name: string;
   quantity: number;
   notes: string | null;
+  /** Set while the item is out of its box: who has it, and since when (ms). */
+  checked_out_to?: string | null;
+  checked_out_at?: number | null;
+  updated_by?: string | null;
+  updated_at?: number | null;
 }
 
 export interface Photo {
   id: string;
   box_id: string;
-  /** File path inside the photo bucket. */
+  /** File name of the photo on the PC. */
   path: string;
+}
+
+/** One line of history: who changed a box or item, and how. */
+export interface HistoryEntry {
+  at: number;
+  entity: "box" | "item";
+  entity_id: string;
+  box_id: string | null;
+  /** The box code or item name at the time. */
+  subject: string;
+  by: string;
+  text: string;
 }
 
 export interface Data {
   boxes: Box[];
   items: Item[];
   photos: Photo[];
+  /** Recent history, newest first. */
+  history?: HistoryEntry[];
+  /** The signed-in person, as shown to others. */
+  me?: { name: string };
 }
 
 export type AuthState = "loading" | "signedOut" | "signedIn" | "recovery";
@@ -48,4 +72,4 @@ export interface SyncEntry {
 }
 
 export type BoxInput = Pick<Box, "name" | "location" | "notes">;
-export type ItemPatch = Partial<Pick<Item, "name" | "quantity" | "notes" | "box_id">>;
+export type ItemPatch = Partial<Pick<Item, "name" | "quantity" | "notes" | "box_id" | "checked_out_to" | "checked_out_at">>;

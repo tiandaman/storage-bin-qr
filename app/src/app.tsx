@@ -17,9 +17,12 @@ import { Icon } from "./ui";
 interface AppContext {
   store: Store;
   data: Data;
-  /** Runs a change, reloads the data, and shows `done` (or the error) as a toast. */
-  act: (change: () => Promise<void>, done?: string) => Promise<boolean>;
-  toast: (message: string) => void;
+  /**
+   * Runs a change, reloads the data, and shows `done` (or the error) as a toast.
+   * With `undo`, the toast offers an Undo button that runs it.
+   */
+  act: (change: () => Promise<unknown>, done?: string, undo?: () => Promise<unknown>) => Promise<boolean>;
+  toast: (message: string, undo?: () => void) => void;
 }
 
 const Ctx = createContext<AppContext | null>(null);
@@ -44,15 +47,20 @@ export function App({ store }: { store: Store }) {
   const [data, setData] = useState<Data | null>(null);
   const [loadError, setLoadError] = useState("");
   const [toastText, setToastText] = useState("");
+  const [toastUndo, setToastUndo] = useState<(() => void) | null>(null);
   const [sync, setSync] = useState<SyncState>({ online: true, syncedAt: null, pending: 0 });
   const toastTimer = useRef(0);
   const loadId = useRef(0);
   const route = useRoute();
 
-  const toast = useCallback((message: string) => {
+  const toast = useCallback((message: string, undo?: () => void) => {
     setToastText(message);
+    setToastUndo(() => undo ?? null);
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastText(""), 2600);
+    toastTimer.current = window.setTimeout(() => {
+      setToastText("");
+      setToastUndo(null);
+    }, undo ? 6000 : 2600);
   }, []);
 
   // Only the newest load may update the screen, so a slow response can't undo a newer one.
@@ -92,11 +100,12 @@ export function App({ store }: { store: Store }) {
   }, [auth, store, load]);
 
   const act = useCallback<AppContext["act"]>(
-    async (change, done) => {
+    async function run(change, done, undo) {
       try {
         await change();
         await refresh();
-        if (done) toast(done);
+        if (undo) toast(done ?? "Saved", () => void run(undo, "Undone", undefined));
+        else if (done) toast(done);
         return true;
       } catch (e) {
         toast((e as Error).message);
@@ -130,7 +139,7 @@ export function App({ store }: { store: Store }) {
       : page === "scan" ? <ScanScreen />
       : page === "places" ? <PlacesScreen />
       : page === "place" ? <PlaceScreen key={arg} place={arg} />
-      : page === "items" ? <ItemsScreen />
+      : page === "items" ? <ItemsScreen key={arg} outOnly={arg === "out"} />
       : page === "sync" ? <SyncScreen sync={sync} />
       : <HomeScreen />;
   }
@@ -163,7 +172,17 @@ export function App({ store }: { store: Store }) {
           <a href="#/labels" aria-current={tab === "labels" ? "page" : undefined}><Icon name="label" />Labels</a>
         </nav>
       )}
-      <div class={"toast noprint" + (toastText ? " show" : "")} role="status" aria-live="polite">{toastText}</div>
+      <div class={"toast noprint" + (toastText ? " show" : "")} role="status" aria-live="polite">
+        <span>{toastText}</span>
+        {toastText && toastUndo && (
+          <button class="toast-undo" onClick={() => {
+            const undo = toastUndo;
+            setToastText("");
+            setToastUndo(null);
+            undo();
+          }}>Undo</button>
+        )}
+      </div>
     </Ctx.Provider>
   );
 }

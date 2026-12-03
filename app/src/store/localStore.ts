@@ -1,6 +1,6 @@
 import type { AuthState, Data, SyncEntry, SyncState } from "../types";
 import { openDeviceDb } from "./deviceDb";
-import { applyOp, describeOp, diff, newOp, remapBox, tidy, type Op, type QueuedOp } from "./ops";
+import { applyOp, describeOp, diff, newOp, remapBox, tidy, type ItemChanges, type Op, type QueuedOp } from "./ops";
 import type { Store } from "./store";
 
 const SNAPSHOT = "snapshot";
@@ -173,6 +173,7 @@ export async function createLocalStore(): Promise<Store> {
       online = true;
       lastError = null;
       await db.set(SNAPSHOT, { data: base, syncedAt });
+      void cachePhotos();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return sessionEnded();
       online = false;
@@ -202,6 +203,30 @@ export async function createLocalStore(): Promise<Store> {
     outbox.push(await db.addOp(op));
     publish();
     void sync();
+  }
+  /** A change stamped with this person's name, so the device shows who made it before it syncs. */
+  const change = (body: Parameters<typeof newOp>[0]) => newOp(body, base?.me?.name);
+
+  let caching = false;
+  /** Keeps every box photo on the device so photos show offline too. */
+  async function cachePhotos() {
+    if (caching || !base || !("caches" in window)) return;
+    caching = true;
+    try {
+      const cache = await caches.open(PHOTO_CACHE);
+      const wanted = new Set(base.photos.map((p) => new URL(`api/photo-file/${encodeURIComponent(p.path)}`, location.href).href));
+      const have = new Set((await cache.keys()).map((r) => r.url));
+      await Promise.all([...have].filter((url) => !wanted.has(url)).map((url) => cache.delete(url)));
+      for (const url of wanted) {
+        if (have.has(url)) continue;
+        const res = await fetch(url, { credentials: "same-origin", signal: AbortSignal.timeout(UPLOAD_TIMEOUT) });
+        if (res.ok) await cache.put(url, res);
+      }
+    } catch {
+      /* The PC went away mid-way; the rest are fetched after the next sync. */
+    } finally {
+      caching = false;
+    }
   }
 
   if (token) {
@@ -326,33 +351,41 @@ export async function createLocalStore(): Promise<Store> {
       if (view()?.boxes.some((b) => b.code.toLowerCase() === code.toLowerCase())) {
         throw new Error(`${code} is already used. Pick another code.`);
       }
-      await save(newOp({ type: "box.create", box: { id: crypto.randomUUID(), code, ...input } }));
+      const id = crypto.randomUUID();
+      await save(change({ type: "box.create", box: { id, code, ...input } }));
+      return id;
     },
     async updateBox(id, input) {
       const box = view()?.boxes.find((b) => b.id === id);
       if (!box) throw new Error("That box no longer exists.");
       const changes = diff(box, input);
-      if (Object.keys(changes).length) await save(newOp({ type: "box.update", id, changes }));
+      if (Object.keys(changes).length) await save(change({ type: "box.update", id, changes }));
     },
-    deleteBox: (box) => save(newOp({ type: "box.delete", id: box.id })),
+    deleteBox: (box) => save(change({ type: "box.delete", id: box.id })),
+    restoreBox: (box, items, photos) => save(change({ type: "box.restore", id: box.id, box, items, photos })),
 
-    addItem: (boxId, name, quantity) =>
-      save(newOp({ type: "item.create", item: { id: crypto.randomUUID(), box_id: boxId, name, quantity, notes: null } })),
+    async addItem(boxId, name, quantity) {
+      const id = crypto.randomUUID();
+      await save(change({ type: "item.create", item: { id, box_id: boxId, name, quantity, notes: null } }));
+      return id;
+    },
     async updateItem(id, patch) {
       const item = view()?.items.find((i) => i.id === id);
       if (!item) throw new Error("That item no longer exists.");
-      const changes = diff(item, patch);
-      if (Object.keys(changes).length) await save(newOp({ type: "item.update", id, changes }));
+      const changes = diff(item, patch) as ItemChanges;
+      if (Object.keys(changes).length) await save(change({ type: "item.update", id, changes }));
     },
-    deleteItem: (id) => save(newOp({ type: "item.delete", id })),
+    deleteItem: (id) => save(change({ type: "item.delete", id })),
+    restoreItem: (item) => save(change({ type: "item.restore", id: item.id, item })),
 
     async addPhoto(boxId, image) {
       const id = crypto.randomUUID();
       const path = `${id}.jpg`;
       pendingPhotoUrls.set(path, URL.createObjectURL(image));
-      await save(newOp({ type: "photo.create", photo: { id, box_id: boxId, path }, image: await image.arrayBuffer() }));
+      await save(change({ type: "photo.create", photo: { id, box_id: boxId, path }, image: await image.arrayBuffer() }));
     },
-    deletePhoto: (photo) => save(newOp({ type: "photo.delete", id: photo.id })),
+    deletePhoto: (photo) => save(change({ type: "photo.delete", id: photo.id })),
+    restorePhoto: (photo) => save(change({ type: "photo.restore", id: photo.id, photo })),
 
     async photoUrls(paths) {
       for (const op of outbox) {

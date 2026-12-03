@@ -15,22 +15,25 @@ const SORTS: Record<Sort, (a: Item, b: Item, box: (i: Item) => Box) => number> =
   quantity: (a, b) => b.quantity - a.quantity || text(a.name, b.name),
 };
 
-export function ItemsScreen() {
+export function ItemsScreen({ outOnly = false }: { outOnly?: boolean }) {
   const { data } = useApp();
   const [term, setTerm] = useState("");
   const [sort, setSort] = useState<Sort>("name");
+  const [onlyOut, setOnlyOut] = useState(outOnly);
   const boxes = useMemo(() => new Map(data.boxes.map((b) => [b.id, b])), [data]);
+  const outCount = data.items.filter((i) => i.checked_out_to).length;
 
   const items = useMemo(() => {
     const words = searchWords(term);
     const box = (item: Item) => boxes.get(item.box_id)!;
     return data.items
       .filter((i) => {
+        if (onlyOut && !i.checked_out_to) return false;
         const b = box(i);
-        return matches(words, i.name, i.notes, b.code, b.name, b.location);
+        return matches(words, i.name, i.notes, i.checked_out_to, b.code, b.name, b.location);
       })
       .sort((a, b) => SORTS[sort](a, b, box));
-  }, [data, boxes, term, sort]);
+  }, [data, boxes, term, sort, onlyOut]);
 
   if (!data.items.length) {
     return <p class="status">Items appear here once you add them to a box. <a href="#/">Go to boxes</a></p>;
@@ -54,7 +57,13 @@ export function ItemsScreen() {
           <option value="quantity">Most first</option>
         </select>
       </div>
-      {items.length ? (
+      <div class="chips">
+        <button class="chip" aria-pressed={!onlyOut} onClick={() => setOnlyOut(false)}>All</button>
+        <button class="chip" aria-pressed={onlyOut} onClick={() => setOnlyOut(true)}>Taken out ({outCount})</button>
+      </div>
+      {onlyOut && !items.length && !term.trim() ? (
+        <p class="status">Nothing is taken out right now.</p>
+      ) : items.length ? (
         <div class="card listcard">
           {items.map((item) => <ItemRow key={item.id} item={item} box={boxes.get(item.box_id)!} term={term.trim()} />)}
         </div>

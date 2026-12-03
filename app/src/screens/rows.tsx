@@ -28,6 +28,7 @@ export function ItemRow({ item, box, term = "" }: { item: Item; box: Box; term?:
           <Highlight text={item.name} term={term} />
           {item.quantity > 1 && <span class="qty"> ×{item.quantity}</span>}
         </span>
+        {item.checked_out_to && <span><span class="outtag">Out with {item.checked_out_to}</span></span>}
         {item.notes && <span class="row-sub"><Highlight text={item.notes} term={term} /></span>}
         <span class="row-sub">
           <Highlight text={box.name + (box.location ? `, ${box.location}` : "")} term={term} />

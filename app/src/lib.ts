@@ -50,6 +50,37 @@ export function nextCode(boxes: Box[]): string {
   return "B-" + String(Math.max(0, ...numbers) + 1).padStart(2, "0");
 }
 
+/** A short date and time, such as "Dec 2, 8:25 PM". */
+export const when = (time: number | string) =>
+  new Date(time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+export interface ParsedItem {
+  name: string;
+  quantity: number;
+}
+
+/**
+ * Reads a typed or dictated list into items. One item per line; a single line can use commas.
+ * Understands "3 hammers", "hammers x3", "hammer ×3" and "tape (2)".
+ */
+export function parseItems(text: string): ParsedItem[] {
+  const lines = text.split(/\r?\n|;/).map((l) => l.trim()).filter(Boolean);
+  const parts = lines.length === 1 ? lines[0].split(",") : lines;
+  const items: ParsedItem[] = [];
+  for (const raw of parts) {
+    const line = raw.trim().replace(/^[-*•]\s*/, "");
+    if (!line) continue;
+    const match =
+      /^(\d{1,6})\s*[x×]?\s+(.+)$/i.exec(line)?.slice(1, 3) ??
+      /^(.+?)\s*[x×]\s*(\d{1,6})$/i.exec(line)?.slice(1, 3).reverse() ??
+      /^(.+?)\s*\((\d{1,6})\)$/.exec(line)?.slice(1, 3).reverse();
+    const [count, name] = match ?? ["1", line];
+    const clean = name.trim().slice(0, 200);
+    if (clean) items.push({ name: clean, quantity: Math.min(1_000_000, Math.max(1, parseInt(count, 10) || 1)) });
+  }
+  return items;
+}
+
 /* ---------- search and grouping ---------- */
 export const searchWords = (term: string) => term.toLowerCase().split(/\s+/).filter(Boolean);
 

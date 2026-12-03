@@ -9,6 +9,7 @@
 // - Same box code created on two devices: same name merges into one box, otherwise the
 //   later one gets a free code such as B-03-2.
 // - Every change has an id, so a resend after a lost response is never applied twice.
+// Every applied change is also written to the history, with who made it.
 
 export class OpError extends Error {
   constructor(status, message) {
@@ -37,10 +38,22 @@ const quantity = (value) => {
   if (!Number.isInteger(value) || value < 0 || value > 1_000_000) throw new OpError(400, "Quantity must be a whole number.");
   return value;
 };
+const time = (value) => {
+  if (value === null || value === undefined) return null;
+  if (!Number.isFinite(value) || value < 0) throw new OpError(400, "That time isn't valid.");
+  return value;
+};
 
 const BOX_FIELDS = { name: text("Name", 200), location: optional(200), notes: optional(2000) };
-const ITEM_FIELDS = { name: text("Name", 200), quantity, notes: optional(2000), box_id: uuid };
-const LABELS = { name: "name", location: "place", notes: "notes", quantity: "quantity", box_id: "box" };
+const ITEM_FIELDS = {
+  name: text("Name", 200),
+  quantity,
+  notes: optional(2000),
+  box_id: uuid,
+  checked_out_to: optional(100),
+  checked_out_at: time,
+};
+const LABELS = { name: "name", location: "place", notes: "notes", quantity: "quantity", box_id: "box", checked_out_to: "taken out by", checked_out_at: "taken out time" };
 
 const same = (a, b) => (a ?? null) === (b ?? null);
 const norm = (value) => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -63,7 +76,7 @@ export async function applyChange(pool, op, extra = {}) {
       return { ...seen.rows[0].result, repeat: true };
     }
     const result = { ok: true, notices: [] };
-    const ctx = { db: client, at, result, extra };
+    const ctx = { db: client, at, result, extra, by: extra.by ?? "Someone" };
     const handler = HANDLERS[op.type];
     if (!handler) throw new OpError(400, "Unknown change.");
     await handler(ctx, op);
@@ -83,6 +96,17 @@ async function note(ctx, kind, message) {
   await ctx.db.query("insert into sync_log (kind, message) values ($1, $2)", [kind, message]);
 }
 
+async function record(ctx, entity, entityId, boxId, subject, line) {
+  await ctx.db.query(
+    "insert into history (at, entity, entity_id, box_id, subject, by_name, text) values ($1, $2, $3, $4, $5, $6, $7)",
+    [ctx.at, entity, entityId, boxId, subject, ctx.by, line],
+  );
+}
+
+async function touch(ctx, table, rowId) {
+  await ctx.db.query(`update ${table} set updated_by = $2, updated_at = $3 where id = $1`, [rowId, ctx.by, ctx.at]);
+}
+
 async function resolveBox(db, boxId) {
   const alias = await db.query("select box_id from box_aliases where alias_id = $1", [boxId]);
   return alias.rows[0]?.box_id ?? boxId;
@@ -91,6 +115,11 @@ async function resolveBox(db, boxId) {
 async function lockBox(db, boxId) {
   const { rows } = await db.query("select * from boxes where id = $1 for update", [await resolveBox(db, boxId)]);
   return rows[0] ?? null;
+}
+
+async function codeOf(db, boxId) {
+  const { rows } = await db.query("select code from boxes where id = $1", [boxId]);
+  return rows[0]?.code ?? "another box";
 }
 
 async function freeCode(db, code, exceptId = null) {
@@ -114,7 +143,9 @@ async function restoreBox(ctx, box, { contents, reason }) {
     await ctx.db.query("update photos set deleted_at = null where box_id = $1 and deleted_at = $2", [box.id, box.deleted_at]);
   }
   const renamed = code === box.code ? "" : ` Its code ${box.code} was taken, so it's now ${code}.`;
-  await note(ctx, "restored", `${box.code} "${box.name}" was deleted on another device, but ${reason}, so it was brought back.${renamed}`);
+  if (reason) await note(ctx, "restored", `${box.code} "${box.name}" was deleted on another device, but ${reason}, so it was brought back.${renamed}`);
+  else if (renamed) await note(ctx, "renamed", `${box.code} "${box.name}" was brought back.${renamed}`);
+  await record(ctx, "box", box.id, box.id, code, "Brought back");
   box.deleted_at = null;
   box.code = code;
   return box;
@@ -144,19 +175,32 @@ async function mergeFields(ctx, row, changes, fields, what) {
     } else if (ctx.at >= Number(times[field] ?? 0)) {
       sets[field] = to;
       times[field] = ctx.at;
-      await note(ctx, "conflict", `The ${label} was changed on two devices. Kept the newer ${shown(to)} and replaced ${shown(current)}.`);
-    } else {
+      if (field !== "checked_out_at") await note(ctx, "conflict", `The ${label} was changed on two devices. Kept the newer ${shown(to)} and replaced ${shown(current)}.`);
+    } else if (field !== "checked_out_at") {
       await note(ctx, "conflict", `The ${label} was changed on two devices. Kept the newer ${shown(current)}; the older ${shown(to)} was not used.`);
     }
   }
   return { sets, times };
 }
 
-async function writeFields(db, table, rowId, sets, times) {
+async function writeFields(ctx, table, rowId, sets, times) {
   const columns = Object.keys(sets);
   const values = [rowId, times, ...columns.map((c) => sets[c])];
   const assignments = ["field_times = $2", ...columns.map((c, i) => `${c} = $${i + 3}`)];
-  await db.query(`update ${table} set ${assignments.join(", ")} where id = $1`, values);
+  await ctx.db.query(`update ${table} set ${assignments.join(", ")} where id = $1`, values);
+  if (columns.length) await touch(ctx, table, rowId);
+}
+
+/** Plain-language lines for the history, from what actually changed. */
+async function describe(ctx, row, sets) {
+  const lines = [];
+  if ("name" in sets) lines.push(`Renamed from "${row.name}" to "${sets.name}"`);
+  if ("location" in sets) lines.push(`Place changed from ${row.location ?? "none"} to ${sets.location ?? "none"}`);
+  if ("notes" in sets) lines.push(sets.notes ? "Notes changed" : "Notes removed");
+  if ("quantity" in sets) lines.push(`Count changed from ${row.quantity} to ${sets.quantity}`);
+  if ("box_id" in sets) lines.push(`Moved from ${await codeOf(ctx.db, row.box_id)} to ${await codeOf(ctx.db, sets.box_id)}`);
+  if ("checked_out_to" in sets) lines.push(sets.checked_out_to ? `Taken out by ${sets.checked_out_to}` : "Put back in its box");
+  return lines;
 }
 
 const HANDLERS = {
@@ -177,7 +221,7 @@ const HANDLERS = {
       const fill = {};
       if (!twin.location && values.location) fill.location = values.location;
       if (!twin.notes && values.notes) fill.notes = values.notes;
-      if (Object.keys(fill).length) await writeFields(ctx.db, "boxes", twin.id, fill, { ...twin.field_times, ...Object.fromEntries(Object.keys(fill).map((k) => [k, ctx.at])) });
+      if (Object.keys(fill).length) await writeFields(ctx, "boxes", twin.id, fill, { ...twin.field_times, ...Object.fromEntries(Object.keys(fill).map((k) => [k, ctx.at])) });
       ctx.result.code = twin.code;
       ctx.result.remap = { from: boxId, to: twin.id };
       await note(ctx, "merged", `${twin.code} "${twin.name}" was set up on two devices, so they were combined into one box.`);
@@ -186,9 +230,10 @@ const HANDLERS = {
     const finalCode = await freeCode(ctx.db, code);
     const times = { name: ctx.at, location: ctx.at, notes: ctx.at };
     await ctx.db.query(
-      "insert into boxes (id, code, name, location, notes, field_times) values ($1, $2, $3, $4, $5, $6)",
-      [boxId, finalCode, values.name, values.location, values.notes, times],
+      "insert into boxes (id, code, name, location, notes, field_times, updated_by, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+      [boxId, finalCode, values.name, values.location, values.notes, times, ctx.by, ctx.at],
     );
+    await record(ctx, "box", boxId, boxId, finalCode, "Created");
     ctx.result.code = finalCode;
     if (finalCode !== code) {
       await note(ctx, "renamed", `Code ${code} was already used by "${twin.name}", so the new box "${values.name}" is ${finalCode}. Print its label again.`);
@@ -205,7 +250,8 @@ const HANDLERS = {
       box = await restoreBox(ctx, box, { contents: true, reason: "it was edited afterwards" });
     }
     const { sets, times } = await mergeFields(ctx, box, op.changes, BOX_FIELDS, box.code);
-    await writeFields(ctx.db, "boxes", box.id, sets, times);
+    await writeFields(ctx, "boxes", box.id, sets, times);
+    for (const line of await describe(ctx, box, sets)) await record(ctx, "box", box.id, box.id, box.code, line);
   },
 
   async "box.delete"(ctx, op) {
@@ -225,6 +271,17 @@ const HANDLERS = {
     await ctx.db.query("update items set deleted_at = $2 where box_id = $1 and deleted_at is null", [box.id, when]);
     await ctx.db.query("update photos set deleted_at = $2 where box_id = $1 and deleted_at is null", [box.id, when]);
     await ctx.db.query("update boxes set deleted_at = $2 where id = $1", [box.id, when]);
+    await touch(ctx, "boxes", box.id);
+    await record(ctx, "box", box.id, box.id, box.code, "Deleted");
+  },
+
+  /** Undo of a delete. */
+  async "box.restore"(ctx, op) {
+    const box = await lockBox(ctx.db, uuid(op.id));
+    if (!box || !box.deleted_at) return;
+    if (ctx.at <= ms(box.deleted_at)) return;
+    await restoreBox(ctx, box, { contents: true });
+    await touch(ctx, "boxes", box.id);
   },
 
   async "item.create"(ctx, op) {
@@ -240,9 +297,11 @@ const HANDLERS = {
       [box.id, norm(values.name)],
     );
     await ctx.db.query(
-      "insert into items (id, box_id, name, quantity, notes, field_times) values ($1, $2, $3, $4, $5, $6)",
-      [itemId, box.id, values.name, values.quantity, values.notes, { name: ctx.at, quantity: ctx.at, notes: ctx.at, box_id: ctx.at }],
+      `insert into items (id, box_id, name, quantity, notes, field_times, updated_by, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [itemId, box.id, values.name, values.quantity, values.notes, { name: ctx.at, quantity: ctx.at, notes: ctx.at, box_id: ctx.at }, ctx.by, ctx.at],
     );
+    await record(ctx, "item", itemId, box.id, values.name, values.quantity === 1 ? `Added to ${box.code}` : `Added ${values.quantity} to ${box.code}`);
     if (twin.rowCount) {
       await note(ctx, "duplicate", `${box.code} now lists "${values.name}" twice. Both were kept; delete one if they're the same thing.`);
     }
@@ -259,6 +318,7 @@ const HANDLERS = {
       if (home?.deleted_at) home = await restoreBox(ctx, home, { contents: false, reason: `"${item.name}" was edited afterwards` });
       await ctx.db.query("update items set deleted_at = null where id = $1", [item.id]);
       await note(ctx, "restored", `"${item.name}" was deleted on another device, but was edited afterwards, so it was brought back.`);
+      await record(ctx, "item", item.id, item.box_id, item.name, "Brought back");
     }
     const changes = { ...(op.changes ?? {}) };
     if (changes.box_id) {
@@ -273,7 +333,9 @@ const HANDLERS = {
       }
     }
     const { sets, times } = await mergeFields(ctx, item, changes, ITEM_FIELDS, `"${item.name}"`);
-    await writeFields(ctx.db, "items", item.id, sets, times);
+    await writeFields(ctx, "items", item.id, sets, times);
+    const boxId = sets.box_id ?? item.box_id;
+    for (const line of await describe(ctx, item, sets)) await record(ctx, "item", item.id, boxId, sets.name ?? item.name, line);
   },
 
   async "item.delete"(ctx, op) {
@@ -283,6 +345,19 @@ const HANDLERS = {
       return note(ctx, "kept", `"${item.name}" was not deleted because it was changed on another device after the delete.`);
     }
     await ctx.db.query("update items set deleted_at = $2 where id = $1", [item.id, new Date(ctx.at)]);
+    await touch(ctx, "items", item.id);
+    await record(ctx, "item", item.id, item.box_id, item.name, "Deleted");
+  },
+
+  /** Undo of a delete. */
+  async "item.restore"(ctx, op) {
+    const item = (await ctx.db.query("select * from items where id = $1 for update", [uuid(op.id)])).rows[0];
+    if (!item || !item.deleted_at || ctx.at <= ms(item.deleted_at)) return;
+    const home = await lockBox(ctx.db, item.box_id);
+    if (home?.deleted_at) await restoreBox(ctx, home, { contents: false, reason: `"${item.name}" was brought back` });
+    await ctx.db.query("update items set deleted_at = null where id = $1", [item.id]);
+    await touch(ctx, "items", item.id);
+    await record(ctx, "item", item.id, item.box_id, item.name, "Brought back");
   },
 
   async "photo.create"(ctx, op) {
@@ -297,14 +372,28 @@ const HANDLERS = {
       "insert into photos (id, box_id, path, field_times) values ($1, $2, $3, $4)",
       [photoId, box.id, `${photoId}.jpg`, { added: ctx.at }],
     );
+    await record(ctx, "box", box.id, box.id, box.code, "Photo added");
   },
 
   async "photo.delete"(ctx, op) {
-    await ctx.db.query("update photos set deleted_at = $2 where id = $1 and deleted_at is null", [uuid(op.id), new Date(ctx.at)]);
+    const { rows } = await ctx.db.query(
+      "update photos set deleted_at = $2 where id = $1 and deleted_at is null returning box_id",
+      [uuid(op.id), new Date(ctx.at)],
+    );
+    if (rows[0]) await record(ctx, "box", rows[0].box_id, rows[0].box_id, await codeOf(ctx.db, rows[0].box_id), "Photo removed");
+  },
+
+  /** Undo of a photo removal. */
+  async "photo.restore"(ctx, op) {
+    const { rows } = await ctx.db.query(
+      "update photos set deleted_at = null where id = $1 and deleted_at is not null returning box_id",
+      [uuid(op.id)],
+    );
+    if (rows[0]) await record(ctx, "box", rows[0].box_id, rows[0].box_id, await codeOf(ctx.db, rows[0].box_id), "Photo brought back");
   },
 };
 
-/** Removes rows deleted more than 30 days ago, plus old sync records. Returns photo files to delete. */
+/** Removes rows deleted more than 30 days ago, plus old records. Returns photo files to delete. */
 export async function purge(pool) {
   const cutoff = `now() - interval '${PURGE_DAYS} days'`;
   const photos = await pool.query(
@@ -317,5 +406,6 @@ export async function purge(pool) {
   await pool.query("delete from box_aliases where box_id not in (select id from boxes)");
   await pool.query("delete from applied_ops where applied_at < now() - interval '120 days'");
   await pool.query("delete from sync_log where at < now() - interval '180 days'");
+  await pool.query("delete from history where at < extract(epoch from now() - interval '2 years') * 1000");
   return photos.rows.map((r) => r.path);
 }

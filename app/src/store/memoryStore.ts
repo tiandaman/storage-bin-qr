@@ -1,4 +1,4 @@
-// In-memory stand-in for Supabase, used only by `npm run dev` and the demo build
+// In-memory stand-in for the PC server, used only by `npm run dev` and the demo build
 // so the screens can be tried and tested without touching real data.
 import type { AuthState, Box, Data, Item, Photo } from "../types";
 import type { Store } from "./store";
@@ -68,7 +68,9 @@ export function createMemoryStore(): Store {
       };
     },
     async createBox(code, input) {
-      boxes.push({ id: id(), code, ...input });
+      const boxId = id();
+      boxes.push({ id: boxId, code, ...input });
+      return boxId;
     },
     async updateBox(boxId, input) {
       Object.assign(boxes.find((b) => b.id === boxId)!, input);
@@ -78,14 +80,27 @@ export function createMemoryStore(): Store {
       items = items.filter((i) => i.box_id !== box.id);
       photos = photos.filter((p) => p.box_id !== box.id);
     },
+    async restoreBox(box, boxItems, boxPhotos) {
+      boxes.push(box);
+      items.push(...boxItems);
+      photos.push(...boxPhotos);
+    },
     async addItem(boxId, name, quantity) {
-      items.push({ id: id(), box_id: boxId, name, quantity, notes: null });
+      const itemId = id();
+      items.push({ id: itemId, box_id: boxId, name, quantity, notes: null });
+      return itemId;
     },
     async updateItem(itemId, patch) {
       Object.assign(items.find((i) => i.id === itemId)!, patch);
     },
     async deleteItem(itemId) {
       items = items.filter((i) => i.id !== itemId);
+    },
+    async restoreItem(item) {
+      items.push(item);
+    },
+    async restorePhoto(photo) {
+      photos.push(photo);
     },
     async addPhoto(boxId, image) {
       const path = `${boxId}/${id()}.jpg`;

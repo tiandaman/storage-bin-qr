@@ -76,10 +76,10 @@ export function SetPasswordScreen({ store, toast }: { store: Store; toast: (m: s
     <form class="auth" onSubmit={save}>
       <h1>Choose a new password</h1>
       <label for="np">New password</label>
-      <input id="np" type="password" autocomplete="new-password" minLength={6} required value={a}
+      <input id="np" type="password" autocomplete="new-password" minLength={8} required value={a}
         onInput={(e) => setA(e.currentTarget.value)} />
       <label for="np2">Type it again</label>
-      <input id="np2" type="password" autocomplete="new-password" minLength={6} required value={b}
+      <input id="np2" type="password" autocomplete="new-password" minLength={8} required value={b}
         onInput={(e) => setB(e.currentTarget.value)} />
       <button class="btn btn-block">Save password</button>
       {error && <p class="note note-bad" role="alert">{error}</p>}

@@ -24,9 +24,18 @@ export function BoxFormScreen({ editCode, presetCode }: { editCode?: string; pre
       toast(`${finalCode} is already used. Pick another code.`);
       return;
     }
+    let createdId = "";
+    const before = box && { name: box.name, location: box.location, notes: box.notes };
     const saved = await act(
-      () => (box ? store.updateBox(box.id, input) : store.createBox(finalCode, input)),
+      async () => {
+        if (box) await store.updateBox(box.id, input);
+        else createdId = await store.createBox(finalCode, input);
+      },
       box ? "Saved" : `${finalCode} created`,
+      async () => {
+        if (box && before) await store.updateBox(box.id, before);
+        else await store.deleteBox({ id: createdId, code: finalCode, ...input }, []);
+      },
     );
     if (saved) go(boxPath(finalCode));
   };

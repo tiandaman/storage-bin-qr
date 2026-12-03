@@ -1,0 +1,21 @@
+{
+  "id": "./",
+  "name": "Storage bins",
+  "short_name": "Bins",
+  "description": "Find what's in every storage box.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#121416",
+  "theme_color": "#ffcb05",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Scan a label", "url": "./#/scan" },
+    { "name": "All items", "url": "./#/items" }
+  ]
+}

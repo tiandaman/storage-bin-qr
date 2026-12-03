@@ -1,0 +1,14 @@
+{
+  "name": "storage-bin-qr-server",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "node setup.mjs",
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "nodemailer": "^7.0.0",
+    "pg": "^8.13.0"
+  }
+}

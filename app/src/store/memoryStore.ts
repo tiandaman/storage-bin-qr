@@ -1,4 +1,4 @@
-// In-memory stand-in for Supabase, used only by `npm run dev` and the demo build
+// In-memory stand-in for the PC server, used only by `npm run dev` and the demo build
 // so the screens can be tried and tested without touching real data.
 import type { AuthState, Box, Data, Item, Photo } from "../types";
 import type { Store } from "./store";

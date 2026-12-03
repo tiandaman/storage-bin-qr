@@ -59,12 +59,19 @@ a { color: inherit; }
 .wordmark-lid { width: 22px; height: 8px; background: var(--lid); border-radius: 2px; box-shadow: 0 6px 0 -1px var(--ink); margin-bottom: 6px; }
 @media (prefers-color-scheme: dark) { .wordmark-lid { box-shadow: 0 6px 0 -1px var(--muted); } }
 
+.topbar-right { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.syncbadge { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; font-size: 0.82rem; font-weight: 500; color: var(--muted); white-space: nowrap; text-decoration: none; }
+.syncdetail { margin-top: 6px; font-size: 0.9rem; }
+.syncdot { width: 8px; height: 8px; border-radius: 50%; background: #2e9e5b; }
+.syncbadge-off { color: var(--danger); }
+.syncbadge-off .syncdot { background: currentColor; }
+
 main { max-width: 620px; margin: 0 auto; padding: 16px 16px 40px; }
 main.with-tabs { padding-bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom) + 32px); }
 
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   height: calc(var(--tabs-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--surface); border-top: 1px solid var(--line);
@@ -74,7 +81,7 @@ main.with-tabs { padding-bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom
   font-size: 0.8rem; font-weight: 500; text-decoration: none; color: var(--muted);
 }
 .tabs a[aria-current] { color: var(--ink); font-weight: 600; }
-.tabs a[aria-current] .icon { background: var(--lid); color: var(--lid-ink); border-radius: 8px; padding: 3px 14px; width: 50px; height: 28px; }
+.tabs a[aria-current] .icon { background: var(--lid); color: var(--lid-ink); border-radius: 8px; padding: 3px 10px; width: 44px; height: 28px; }
 .tabs a .icon { height: 28px; padding: 3px 0; }
 
 .toast {
@@ -162,6 +169,19 @@ label { display: block; margin: 16px 0 6px; font-size: 0.95rem; font-weight: 600
 .count { font: 700 1.2rem/1 var(--display); }
 mark { background: var(--lid); color: var(--lid-ink); border-radius: 2px; padding: 0 1px; }
 
+.pagesub { margin: 4px 2px 14px; }
+.searchbar + .pagesub { margin-top: 14px; }
+.toolbar { display: grid; grid-template-columns: 1fr 128px; gap: 8px; }
+.toolbar select { min-height: 52px; padding: 10px; }
+.listcard { margin-top: 14px; }
+.listtitle { font: 700 1.45rem/1.1 var(--display); }
+.placelink { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; text-decoration: none; }
+.rowicon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; background: var(--lid); color: var(--lid-ink); border-radius: 6px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.stats a { display: flex; flex-direction: column; align-items: center; padding: 10px 2px 8px; border-left: 1px solid var(--line); font-size: 0.82rem; color: var(--muted); text-decoration: none; }
+.stats a:first-child { border-left: 0; }
+.stats strong { font: 700 1.65rem/1.05 var(--display); color: var(--ink); }
+
 /* ---------- box page ---------- */
 .backlink { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; margin: -8px 0 6px -6px; font-weight: 600; text-decoration: none; }
 .boxhead { display: flex; align-items: flex-start; gap: 14px; }
@@ -222,18 +242,29 @@ mark { background: var(--lid); color: var(--lid-ink); border-radius: 2px; paddin
 .viewfinder-frame { position: absolute; inset: 22% 16%; border: 3px solid var(--lid); border-radius: 12px; box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.35); }
 
 /* ---------- printable labels ---------- */
-.printsheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.3in, 1fr)); gap: 0.15in; }
-.printlabel { background: #fff; color: #000; border: 1.5px solid #000; border-radius: 6px; overflow: hidden; text-align: center; break-inside: avoid; }
-.printlabel-code { background: #ffcb05; color: #000; font: 700 34px/1 var(--display); letter-spacing: 0.03em; padding: 8px 6px 6px; border-bottom: 1.5px solid #000;
-  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.printlabel .qr { width: 1.6in; margin: 0.16in auto 0.1in; padding: 0; }
-.printlabel-name { font: 600 14px/1.2 var(--body); padding: 0 8px 10px; overflow-wrap: anywhere; }
+.stepper { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; }
+.stepper + .stepper { border-top: 1px solid var(--line); }
+.stepper-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stepper-text .muted { font-size: 0.88rem; }
+.stepper-controls { display: flex; align-items: center; gap: 6px; flex: none; }
+.stepper-controls output { min-width: 2ch; text-align: center; font: 700 1.4rem/1 var(--display); }
+.stepbtn { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 1.5rem; line-height: 1; cursor: pointer; }
+.stepbtn:disabled { opacity: 0.4; cursor: default; }
+.printbtn { margin-top: 18px; }
+.printhint { margin-top: 8px; font-size: 0.9rem; text-align: center; }
+.labelpreview { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: flex-start; }
+.biglabel { width: min(100%, 2.55in); background: #fff; color: #000; border: 2px solid #000; text-align: center; overflow: hidden; }
+.biglabel-band { background: #ffcb05; color: #000; padding: 8px; border-bottom: 2px solid #000; }
+.biglabel-code { font: 700 2.8rem/1 var(--display); letter-spacing: 0.02em; overflow-wrap: anywhere; }
+.biglabel-code-lg { font-size: 3.7rem; }
+.biglabel-name { margin-top: 4px; font: 700 1.02rem/1.15 var(--body); overflow-wrap: anywhere; }
+.biglabel .qr { width: 79%; margin: 0 auto; padding: 22px 0; border-radius: 0; }
+.biglabel-foot { padding: 8px; font: 700 1rem/1.15 var(--body); overflow-wrap: anywhere; }
 
 @media print {
   .noprint { display: none !important; }
-  body { background: #fff; }
+  html, body { background: #fff; }
   main, main.with-tabs { max-width: none; padding: 0; }
-  .printsheet { grid-template-columns: repeat(3, 2.4in); }
 }
 @media (prefers-reduced-motion: reduce) {
   .sheet { animation: none; }

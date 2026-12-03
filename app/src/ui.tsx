@@ -12,6 +12,7 @@ const ICONS = {
   camera: "M4 8h3l2-3h6l2 3h3v11H4z M12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z",
   chevron: "M9 5l7 7-7 7",
   print: "M7 9V4h10v5 M7 17H4v-7h16v7h-3 M7 14h10v6H7z",
+  list: "M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01",
 } as const;
 
 export function Icon({ name, size = 22 }: { name: keyof typeof ICONS; size?: number }) {
@@ -29,15 +30,11 @@ export function Tag({ code, size }: { code: string; size?: "lg" }) {
 }
 
 export function Highlight({ text, term }: { text: string; term: string }) {
-  const at = term ? text.toLowerCase().indexOf(term.toLowerCase()) : -1;
-  if (at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <mark>{text.slice(at, at + term.length)}</mark>
-      {text.slice(at + term.length)}
-    </>
-  );
+  const words = term.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!words.length) return <>{text}</>;
+  // Splitting on a captured group puts the matches at odd positions.
+  const parts = text.split(new RegExp(`(${words.join("|")})`, "gi"));
+  return <>{parts.map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}</>;
 }
 
 /** A panel that slides up from the bottom of the screen. */

@@ -1,8 +1,8 @@
-import { useState } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 import { useApp } from "../app";
-import { boxPath, plural } from "../lib";
-import type { Box } from "../types";
-import { Highlight, Icon, Tag } from "../ui";
+import { groupByPlace, matches, placePath, plural, searchWords } from "../lib";
+import { Icon, Tag } from "../ui";
+import { BoxRow, ItemRow, PlaceRow } from "./rows";
 
 const SEARCH_KEY = "storage-bins-search";
 function savedSearch(): string {
@@ -41,7 +41,7 @@ export function HomeScreen() {
     <>
       <div class="searchbar">
         <Icon name="search" />
-        <input type="search" placeholder="Find an item, box or place" aria-label="Search" autocomplete="off"
+        <input type="search" placeholder="Search items, boxes, places, notes" aria-label="Search everything" autocomplete="off"
           value={term} onInput={(e) => setTerm(e.currentTarget.value)} />
       </div>
       {query ? <Results term={query} /> : <AllBoxes />}
@@ -49,42 +49,31 @@ export function HomeScreen() {
   );
 }
 
-function BoxRow({ box, term = "" }: { box: Box; term?: string }) {
-  const { data } = useApp();
-  const count = data.items.filter((i) => i.box_id === box.id).length;
-  return (
-    <a class="row" href={"#" + boxPath(box.code)}>
-      <Tag code={box.code} />
-      <span class="row-main">
-        <span class="row-title"><Highlight text={box.name} term={term} /></span>
-        {term && box.location && <span class="row-sub"><Highlight text={box.location} term={term} /></span>}
-      </span>
-      <span class="row-meta">{plural(count, "item")}</span>
-      <Icon name="chevron" size={18} />
-    </a>
-  );
-}
-
 function AllBoxes() {
   const { data } = useApp();
-  const groups = new Map<string, Box[]>();
-  for (const box of data.boxes) {
-    const place = box.location ?? "";
-    groups.set(place, [...(groups.get(place) ?? []), box]);
-  }
-  // Named places first, A to Z; boxes with no place go last.
-  const places = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+  const places = useMemo(() => groupByPlace(data), [data]);
+  const pieces = data.items.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
     <>
+      <div class="stats">
+        <a href="#/"><strong>{data.boxes.length}</strong>{data.boxes.length === 1 ? "Box" : "Boxes"}</a>
+        <a href="#/places"><strong>{places.filter((p) => p.name).length}</strong>{places.filter((p) => p.name).length === 1 ? "Place" : "Places"}</a>
+        <a href="#/items"><strong>{data.items.length}</strong>{data.items.length === 1 ? "Item" : "Items"}</a>
+        <a href="#/items"><strong>{pieces}</strong>{pieces === 1 ? "Piece" : "Pieces"}</a>
+      </div>
       <div class="listhead">
-        <p class="muted">{plural(data.boxes.length, "box", "boxes")}, {plural(data.items.length, "item")}</p>
+        <h2 class="listtitle">Your boxes</h2>
         <a class="btn btn-small" href="#/new"><Icon name="plus" size={18} />New box</a>
       </div>
       {places.map((place) => (
-        <section key={place}>
-          <h2 class="place">{place ? <><Icon name="pin" size={18} />{place}</> : "No place set"}</h2>
-          <div class="card">{groups.get(place)!.map((box) => <BoxRow key={box.id} box={box} />)}</div>
+        <section key={place.name ?? ""}>
+          <h2 class="place">
+            {place.name
+              ? <a class="placelink" href={"#" + placePath(place.name)}><Icon name="pin" size={18} />{place.name}</a>
+              : "No place set"}
+          </h2>
+          <div class="card">{place.boxes.map((box) => <BoxRow key={box.id} box={box} />)}</div>
         </section>
       ))}
     </>
@@ -93,43 +82,45 @@ function AllBoxes() {
 
 function Results({ term }: { term: string }) {
   const { data } = useApp();
-  const t = term.toLowerCase();
-  const has = (s: string | null) => !!s && s.toLowerCase().includes(t);
-  const items = data.items.filter((i) => has(i.name) || has(i.notes));
-  const boxes = data.boxes.filter((b) => has(b.name) || has(b.location) || has(b.code) || has(b.notes));
+  const results = useMemo(() => {
+    const words = searchWords(term);
+    const boxById = new Map(data.boxes.map((b) => [b.id, b]));
+    return {
+      boxById,
+      places: groupByPlace(data).filter((p) => p.name && matches(words, p.name)),
+      boxes: data.boxes.filter((b) => matches(words, b.code, b.name, b.location, b.notes)),
+      items: data.items.filter((i) => {
+        const b = boxById.get(i.box_id)!;
+        return matches(words, i.name, i.notes, b.code, b.name, b.location);
+      }),
+    };
+  }, [data, term]);
+  const { boxById, places, boxes, items } = results;
 
-  if (!items.length && !boxes.length) {
+  if (!items.length && !boxes.length && !places.length) {
     return <p class="status">Nothing matches "{term}". Try a shorter word.</p>;
   }
   return (
     <>
-      {items.length > 0 && (
+      <p class="muted pagesub">{plural(places.length + boxes.length + items.length, "result")}</p>
+      {places.length > 0 && (
         <section>
-          <h2 class="place">Items</h2>
-          <div class="card">
-            {items.map((item) => {
-              const box = data.boxes.find((b) => b.id === item.box_id)!;
-              return (
-                <a class="row" key={item.id} href={"#" + boxPath(box.code)}>
-                  <Tag code={box.code} />
-                  <span class="row-main">
-                    <span class="row-title">
-                      <Highlight text={item.name} term={term} />
-                      {item.quantity > 1 && <span class="qty"> ×{item.quantity}</span>}
-                    </span>
-                    <span class="row-sub">{box.name}{box.location ? `, ${box.location}` : ""}</span>
-                  </span>
-                  <Icon name="chevron" size={18} />
-                </a>
-              );
-            })}
-          </div>
+          <h2 class="place">Places</h2>
+          <div class="card">{places.map((place) => <PlaceRow key={place.name} place={place} term={term} />)}</div>
         </section>
       )}
       {boxes.length > 0 && (
         <section>
           <h2 class="place">Boxes</h2>
           <div class="card">{boxes.map((box) => <BoxRow key={box.id} box={box} term={term} />)}</div>
+        </section>
+      )}
+      {items.length > 0 && (
+        <section>
+          <h2 class="place">Items</h2>
+          <div class="card">
+            {items.map((item) => <ItemRow key={item.id} item={item} box={boxById.get(item.box_id)!} term={term} />)}
+          </div>
         </section>
       )}
     </>

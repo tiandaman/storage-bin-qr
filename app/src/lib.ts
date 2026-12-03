@@ -1,6 +1,6 @@
 import qrcode from "qrcode-generator";
 import { useEffect, useState } from "preact/hooks";
-import type { Box } from "./types";
+import type { Box, Data } from "./types";
 
 /* ---------- routing: #/box/B-01, #/new, #/edit/B-01, #/labels, #/scan ---------- */
 export interface Route {
@@ -36,6 +36,8 @@ export const go = (path: string) => {
   location.hash = "#" + path;
 };
 export const boxPath = (code: string) => "/box/" + encodeURIComponent(code);
+/** An empty argument means boxes with no place set. */
+export const placePath = (place: string | null) => "/place/" + encodeURIComponent(place ?? "");
 export const appUrl = () => location.origin + location.pathname;
 /** The link a box's QR code points to. Must stay stable so printed labels keep working. */
 export const boxUrl = (code: string) => appUrl() + "#" + boxPath(code);
@@ -46,6 +48,38 @@ export const plural = (n: number, one: string, many = one + "s") => `${n} ${n ==
 export function nextCode(boxes: Box[]): string {
   const numbers = boxes.map((b) => parseInt(/\d+/.exec(b.code)?.[0] ?? "0", 10) || 0);
   return "B-" + String(Math.max(0, ...numbers) + 1).padStart(2, "0");
+}
+
+/* ---------- search and grouping ---------- */
+export const searchWords = (term: string) => term.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** True when every word appears somewhere across the fields. */
+export function matches(words: string[], ...fields: (string | null | undefined)[]) {
+  const text = fields.filter(Boolean).join(" ").toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
+export interface PlaceGroup {
+  name: string | null;
+  boxes: Box[];
+  itemCount: number;
+}
+
+/** Named places A to Z, then boxes with no place. */
+export function groupByPlace(data: Data): PlaceGroup[] {
+  const counts = new Map<string, number>();
+  for (const item of data.items) counts.set(item.box_id, (counts.get(item.box_id) ?? 0) + 1);
+  const groups = new Map<string, PlaceGroup>();
+  for (const box of data.boxes) {
+    const key = box.location ?? "";
+    const group = groups.get(key) ?? { name: box.location, boxes: [], itemCount: 0 };
+    group.boxes.push(box);
+    group.itemCount += counts.get(box.id) ?? 0;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) =>
+    a.name === null ? 1 : b.name === null ? -1 : a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }),
+  );
 }
 
 export function qrSvg(text: string): string {
